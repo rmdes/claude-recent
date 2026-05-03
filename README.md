@@ -42,6 +42,7 @@ In each WSL distro you want to track:
 
 ```bash
 bash /mnt/wsl/dev/mycode/claude-recent/install.sh
+python3 /mnt/wsl/dev/mycode/claude-recent/backfill.py    # optional but recommended
 ```
 
 The installer:
@@ -53,7 +54,18 @@ The installer:
 4. Symlinks `claude-recent` into `~/.local/bin/`
 5. Smoke-tests the hook end-to-end and removes the test record
 
-It's idempotent — re-run any time.
+`backfill.py` seeds the index with **sessions that pre-date the hook**, sourced from:
+
+- `~/.claude/projects/*/sessions-index.json` — has the friendly **summary**
+  Claude generates per session ("Rybbit deployment: Docker migration, ..."),
+  the first prompt, and canonical cwd
+- `~/.claude/sessions.db` — for older sessions whose JSONL is no longer local
+
+It also filters out summarizer sub-agents (sidechains, internal sessions whose
+"first prompt" is actually a system meta-prompt). Idempotent: re-running only
+adds what's missing.
+
+Both scripts are idempotent — re-run either any time.
 
 ## Usage
 
@@ -82,13 +94,18 @@ truncated. Only the **first** prompt of a session becomes the displayed title.
 
 ## Limitations
 
-- **No friendly rename.** Core Claude Code has no persistent "session title"
-  feature, so titles come from the first user prompt. If you find one, point
-  this tool at it.
-- **Per-WSL hooks.** You must run `install.sh` in each distro. The data is
-  shared; the hook config is not.
+- **Friendly titles come from `sessions-index.json`** (Claude auto-generates a
+  summary per session, e.g. "Rybbit deployment: Docker migration, ..."). Live
+  sessions logged via the hook only show the first user prompt — the summary
+  is added by Claude after-the-fact. Re-running `backfill.py` later picks up
+  summaries for past sessions.
+- **Per-WSL hooks and history.** You must run `install.sh` AND `backfill.py`
+  in each distro. The shared index is unified, but each WSL's `~/.claude/` is
+  separate.
 - **Append-only log.** No automatic rotation. The file is small (~200 bytes
   per event) but truncate it manually if it ever bothers you.
+- **DB sessions without local JSONL** (e.g. from a prior WSL install) get
+  backfilled with cwd + last_activity but no title.
 
 ## Uninstall
 

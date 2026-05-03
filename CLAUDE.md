@@ -36,6 +36,20 @@ bash /mnt/wsl/dev/mycode/claude-recent/install.sh
 Expect output ending with `Installed. Your next Claude Code session will be
 logged.` and `✓ hook smoke test passed`.
 
+### 2b. Backfill historical sessions
+
+```bash
+python3 /mnt/wsl/dev/mycode/claude-recent/backfill.py
+```
+
+This reads `~/.claude/projects/*/sessions-index.json` (which has friendly
+auto-generated summaries) and `~/.claude/sessions.db` to seed the shared
+index with sessions that existed before the hook. Idempotent — skips IDs
+already present. Sub-agent / summarizer sessions are filtered out.
+
+Expected output: `backfill: N from sessions-index.json, M from sessions.db,
+K sub-agents/internal skipped, X already present`.
+
 The installer:
 - creates `/mnt/wsl/dev/.claude-sessions/` (data dir)
 - backs up `~/.claude/settings.json` to `~/.claude/settings.json.bak.<ts>`
@@ -52,6 +66,9 @@ jq '.hooks' ~/.claude/settings.json
 
 # Confirm CLI is on PATH
 which claude-recent && claude-recent --help | head -5
+
+# Confirm backfill landed (should show several past sessions)
+claude-recent 5
 ```
 
 ### 4. Report back to the user

@@ -76,6 +76,7 @@ def aggregate():
                     "first_seen": r.get("ts"),
                     "last_seen": r.get("ts"),
                     "title": None,
+                    "summary": None,
                     "events": 0,
                     "stopped": False,
                     "source": r.get("source"),
@@ -89,8 +90,10 @@ def aggregate():
                     s["last_seen"] = ts
             if r.get("cwd"):
                 s["cwd"] = r["cwd"]
-            if r.get("event") == "UserPromptSubmit" and r.get("prompt") and not s["title"]:
+            if r.get("prompt") and not s["title"]:
                 s["title"] = r["prompt"]
+            if r.get("summary") and not s["summary"]:
+                s["summary"] = r["summary"]
             if r.get("event") == "Stop":
                 s["stopped"] = True
             s["events"] += 1
@@ -148,7 +151,8 @@ def main():
 
     for s in items:
         when = fmt_when(s["last_seen"])
-        title = (s["title"] or "(no prompts)").replace("\n", " ").replace("\r", " ").strip()
+        # Prefer the auto-generated summary (Claude's "nice name") over the raw first prompt.
+        title = (s.get("summary") or s.get("title") or "(no title)").replace("\n", " ").replace("\r", " ").strip()
         if len(title) > 70:
             title = title[:67] + "..."
         sid = s["session_id"] or ""
