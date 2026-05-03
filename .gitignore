@@ -1,0 +1,6 @@
+# settings backups created during install (in user's home, not here, but just in case)
+*.bak.*
+
+# Python
+__pycache__/
+*.pyc

@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""List recent Claude Code sessions across all WSL distros.
+
+Usage:
+  claude-recent              # last 20 sessions
+  claude-recent 50           # last 50
+  claude-recent --here       # only sessions whose cwd is under $PWD
+  claude-recent --distro X   # filter by WSL distro
+  claude-recent --raw        # JSON one-line per session
+
+Override the data directory with $CLAUDE_SESSIONS_DIR.
+"""
+import json
+import os
+import sys
+from collections import OrderedDict
+from datetime import datetime, timezone
+from pathlib import Path
+
+DATA_DIR = Path(os.environ.get("CLAUDE_SESSIONS_DIR", "/mnt/wsl/dev/.claude-sessions"))
+INDEX = DATA_DIR / "index.jsonl"
+
+C_RESET = "\033[0m"
+C_BOLD = "\033[1m"
+C_DIM = "\033[2m"
+C_CYAN = "\033[36m"
+C_GREEN = "\033[32m"
+C_MAGENTA = "\033[35m"
+
+
+def parse_args(argv):
+    args = {"limit": 20, "here": False, "distro": None, "raw": False}
+    it = iter(argv[1:])
+    for a in it:
+        if a == "--here":
+            args["here"] = True
+        elif a == "--raw":
+            args["raw"] = True
+        elif a == "--distro":
+            args["distro"] = next(it, None)
+        elif a in ("-h", "--help"):
+            print(__doc__)
+            sys.exit(0)
+        elif a.isdigit():
+            args["limit"] = int(a)
+        else:
+            print(f"unknown arg: {a}", file=sys.stderr)
+            sys.exit(2)
+    return args
+
+
+def aggregate():
+    sessions = OrderedDict()
+    if not INDEX.exists():
+        return sessions
+    with INDEX.open() as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                r = json.loads(line)
+            except Exception:
+                continue
+            sid = r.get("session_id")
+            if not sid:
+                continue
+            s = sessions.get(sid)
+            if s is None:
+                s = {
+                    "session_id": sid,
+                    "cwd": r.get("cwd"),
+                    "distro": r.get("distro"),
+                    "host": r.get("host"),
+                    "user": r.get("user"),
+                    "first_seen": r.get("ts"),
+                    "last_seen": r.get("ts"),
+                    "title": None,
+                    "events": 0,
+                    "stopped": False,
+                    "source": r.get("source"),
+                }
+                sessions[sid] = s
+            ts = r.get("ts")
+            if ts:
+                if not s["first_seen"] or ts < s["first_seen"]:
+                    s["first_seen"] = ts
+                if not s["last_seen"] or ts > s["last_seen"]:
+                    s["last_seen"] = ts
+            if r.get("cwd"):
+                s["cwd"] = r["cwd"]
+            if r.get("event") == "UserPromptSubmit" and r.get("prompt") and not s["title"]:
+                s["title"] = r["prompt"]
+            if r.get("event") == "Stop":
+                s["stopped"] = True
+            s["events"] += 1
+    return sessions
+
+
+def fmt_when(ts):
+    if not ts:
+        return "        ?"
+    try:
+        t = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        now = datetime.now(timezone.utc)
+        delta = now - t
+        secs = int(delta.total_seconds())
+        if secs < 60:
+            return "  just now"
+        if secs < 3600:
+            return f"  {secs // 60:>3d}m ago"
+        if secs < 86400:
+            return f"  {secs // 3600:>3d}h ago"
+        if secs < 86400 * 14:
+            return f"  {secs // 86400:>3d}d ago"
+        return t.strftime("%Y-%m-%d")
+    except Exception:
+        return ts[:10]
+
+
+def main():
+    args = parse_args(sys.argv)
+    if not INDEX.exists():
+        print(f"No session index yet at {INDEX}", file=sys.stderr)
+        print("(hooks may not be wired up, or no sessions logged yet)", file=sys.stderr)
+        sys.exit(1)
+
+    sessions = aggregate()
+    items = list(sessions.values())
+
+    if args["here"]:
+        cwd = os.path.realpath(os.getcwd())
+        items = [s for s in items if s.get("cwd") and os.path.realpath(s["cwd"]).startswith(cwd)]
+    if args["distro"]:
+        items = [s for s in items if s.get("distro") == args["distro"]]
+
+    items.sort(key=lambda x: x["last_seen"] or "", reverse=True)
+    items = items[: args["limit"]]
+
+    if args["raw"]:
+        for s in items:
+            print(json.dumps(s, ensure_ascii=False))
+        return
+
+    if not items:
+        print("(no matching sessions)")
+        return
+
+    for s in items:
+        when = fmt_when(s["last_seen"])
+        title = (s["title"] or "(no prompts)").replace("\n", " ").replace("\r", " ").strip()
+        if len(title) > 70:
+            title = title[:67] + "..."
+        sid = s["session_id"] or ""
+        sid_short = sid[:8]
+        cwd = s["cwd"] or "?"
+        distro = s["distro"] or "?"
+        status = ""
+        if s.get("stopped"):
+            status = f" {C_DIM}(stopped){C_RESET}"
+        events = s.get("events", 0)
+        print(
+            f"{C_BOLD}{when}{C_RESET}  "
+            f"{C_MAGENTA}[{distro:<8}]{C_RESET}  "
+            f"{C_CYAN}{sid_short}{C_RESET}  "
+            f"{C_DIM}({events:>3} ev){C_RESET}  "
+            f"{title}{status}"
+        )
+        print(f"  {C_GREEN}cd {cwd} && claude --resume {sid}{C_RESET}")
+        print()
+
+
+if __name__ == "__main__":
+    main()
