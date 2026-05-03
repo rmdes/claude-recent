@@ -22,16 +22,26 @@ drive — no clone needed).
 ls /mnt/wsl/dev/mycode/claude-recent/   # repo files present?
 echo "$WSL_DISTRO_NAME"                  # which distro you are
 which jq python3 flock                   # all three required
+which fzf                                # optional — needed for `--pick` TUI
 ```
 
-If any are missing: `sudo apt install jq util-linux` (python3 is almost
-always present already).
+If any of the required tools are missing: `sudo apt install jq util-linux`
+(python3 is almost always present already). `fzf` is optional but recommended
+for the interactive picker: `sudo apt install fzf`.
 
 ### 2. Run the installer
 
 ```bash
 bash /mnt/wsl/dev/mycode/claude-recent/install.sh
 ```
+
+The installer:
+- creates `/mnt/wsl/dev/.claude-sessions/` (data dir)
+- backs up `~/.claude/settings.json` to `~/.claude/settings.json.bak.<ts>`
+- merges three hooks (`SessionStart`, `UserPromptSubmit`, `Stop`) — removing
+  any stale `log-event.sh` entries first, so re-running is safe
+- symlinks `~/.local/bin/claude-recent` → the query script
+- runs a smoke-test event and cleans it up
 
 Expect output ending with `Installed. Your next Claude Code session will be
 logged.` and `✓ hook smoke test passed`.
@@ -42,26 +52,29 @@ logged.` and `✓ hook smoke test passed`.
 python3 /mnt/wsl/dev/mycode/claude-recent/backfill.py
 ```
 
-This reads `~/.claude/projects/*/sessions-index.json` (which has friendly
-auto-generated summaries) and `~/.claude/sessions.db` to seed the shared
-index with sessions that existed before the hook. Idempotent — skips IDs
-already present. Sub-agent / summarizer sessions are filtered out.
+Seeds the shared index with sessions that pre-date the hook. Reads three
+sources:
 
-Expected output: `backfill: N from sessions-index.json, M from sessions.db,
-K sub-agents/internal skipped, X already present`.
+1. `~/.claude/projects/*/sessions-index.json` — has Claude's
+   auto-generated friendly summaries (when present)
+2. `~/.claude/projects/*/<sessionId>.jsonl` — raw transcripts; this is
+   where most of the history actually lives
+3. `~/.claude/sessions.db` — fallback for old sessions whose JSONL is no
+   longer on disk
 
-The installer:
-- creates `/mnt/wsl/dev/.claude-sessions/` (data dir)
-- backs up `~/.claude/settings.json` to `~/.claude/settings.json.bak.<ts>`
-- merges three hooks (`SessionStart`, `UserPromptSubmit`, `Stop`) — removing
-  any stale `log-event.sh` entries first, so re-running is safe
-- symlinks `~/.local/bin/claude-recent` → the query script
-- runs a smoke-test event and cleans it up
+Filters out sub-agent transcripts, sidechain entries, and meta-prompt
+templates. Idempotent — skips IDs already present.
+
+Expected output:
+```
+backfill: N from sessions-index.json, M from raw JSONL, P from sessions.db,
+K sub-agents/internal skipped, X already present
+```
 
 ### 3. Verify
 
 ```bash
-# Confirm hook is in settings.json
+# Confirm hook is in settings.json (should show 3 events, each with the repo path)
 jq '.hooks' ~/.claude/settings.json
 
 # Confirm CLI is on PATH
@@ -69,16 +82,20 @@ which claude-recent && claude-recent --help | head -5
 
 # Confirm backfill landed (should show several past sessions)
 claude-recent 5
+
+# Optional — try the interactive picker (requires fzf)
+claude-recent --pick   # Esc to exit, no need to actually resume
 ```
 
 ### 4. Report back to the user
 
 Tell them:
 - Which WSL distro you installed in (use `$WSL_DISTRO_NAME`)
+- The backfill summary line (how many sessions were seeded from each source)
 - That hooks fire from the **next** `claude` session onward (not the current
   one — hooks don't apply retroactively)
 - That `claude-recent` will now show sessions from both WSLs once each has
-  been installed and used at least once
+  been installed; the `--pick` TUI is the friendliest way to browse
 
 ## Don't do these things
 

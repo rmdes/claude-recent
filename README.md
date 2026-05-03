@@ -23,8 +23,10 @@ and prints recent sessions with a copy-pasteable resume command.
 
 ```
 /mnt/wsl/dev/mycode/claude-recent/    # this repo (code)
-├── log-event.sh                       # hook handler
-├── claude-recent                      # query CLI (Python)
+├── log-event.sh                       # hook handler (writes to index)
+├── claude-recent                      # query CLI / fzf picker
+├── preview-session.sh                 # fzf preview pane (used by --pick)
+├── backfill.py                        # one-shot historical seeder
 ├── install.sh                         # idempotent installer
 ├── README.md
 └── CLAUDE.md                          # install instructions for an AI agent
@@ -54,16 +56,26 @@ The installer:
 4. Symlinks `claude-recent` into `~/.local/bin/`
 5. Smoke-tests the hook end-to-end and removes the test record
 
-`backfill.py` seeds the index with **sessions that pre-date the hook**, sourced from:
+`backfill.py` seeds the index with **sessions that pre-date the hook**,
+reading three sources in order:
 
-- `~/.claude/projects/*/sessions-index.json` — has the friendly **summary**
-  Claude generates per session ("Rybbit deployment: Docker migration, ..."),
-  the first prompt, and canonical cwd
-- `~/.claude/sessions.db` — for older sessions whose JSONL is no longer local
+1. `~/.claude/projects/*/sessions-index.json` — when present, has the
+   friendly auto-generated **summary** Claude writes per session
+   ("Rybbit deployment: Docker migration, ..."), the first prompt, and the
+   canonical cwd. Only a fraction of projects have one.
+2. `~/.claude/projects/*/<sessionId>.jsonl` — the raw transcripts. Walked
+   directly to extract cwd and the first non-sidechain, non-meta user prompt.
+   This is where the bulk of history actually lives.
+3. `~/.claude/sessions.db` — fallback for old sessions whose JSONL is no
+   longer on disk (e.g. from a prior WSL install). Yields cwd +
+   last_activity + model, but no title.
 
-It also filters out summarizer sub-agents (sidechains, internal sessions whose
-"first prompt" is actually a system meta-prompt). Idempotent: re-running only
-adds what's missing.
+It filters out sub-agent transcripts (`<project>/<sessionId>/subagents/agent-*.jsonl`),
+sidechain entries, and sessions whose "first prompt" is actually a system
+meta-prompt template (`<command-name>`, `<system-reminder>`,
+`<local-command-caveat>`, summarizer wrappers, etc.).
+
+Idempotent: re-running only adds session IDs that aren't already in the index.
 
 Both scripts are idempotent — re-run either any time.
 
@@ -106,9 +118,15 @@ Requires `fzf` (`apt install fzf`).
 
 ## What gets logged
 
-Per event: `ts, distro, host, user, ppid, event, session_id, cwd, source,
-transcript, prompt(first 200 chars)`. Prompts longer than 200 chars are
-truncated. Only the **first** prompt of a session becomes the displayed title.
+**Hook (live)** records per event:
+`ts, distro, host, user, ppid, event, session_id, cwd, source, transcript,
+prompt(first 200 chars)`. Prompts are truncated; only the first prompt of a
+session becomes the displayed title.
+
+**Backfill** records add: `summary` (when sourced from `sessions-index.json`),
+`model`, `message_count`. The query CLI prefers `summary` over `prompt` when
+showing a title, so freshly-logged sessions get nicer names later when Claude
+writes a summary and you re-run `backfill.py`.
 
 ## Limitations
 

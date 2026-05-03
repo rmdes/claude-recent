@@ -229,20 +229,35 @@ def pick(items):
         "--no-sort",
         "--delimiter=\t",
         "--with-nth=2..",
-        "--header=Pick a session  •  Enter prints resume cmd  •  use it with: eval \"$(claude-recent --pick)\"",
+        "--header=Pick a session  •  Enter prints resume cmd  •  use with: eval \"$(claude-recent --pick)\"",
         f"--preview={preview_script} {{1}}",
         "--preview-window=right:55%:wrap",
         "--height=80%",
         "--reverse",
     ]
+    # fzf draws its UI on stderr/the controlling tty — do NOT capture stderr,
+    # or the picker stays invisible. Only capture stdout (the selected line).
     try:
-        proc = subprocess.run(fzf_args, input=fzf_input, text=True, capture_output=True)
+        proc = subprocess.run(
+            fzf_args,
+            input=fzf_input,
+            text=True,
+            stdout=subprocess.PIPE,
+        )
+    except FileNotFoundError:
+        print("fzf not found — install with `apt install fzf`.", file=sys.stderr)
+        sys.exit(2)
     except Exception as e:
         print(f"fzf failed: {e}", file=sys.stderr)
         sys.exit(2)
 
-    if proc.returncode != 0 or not proc.stdout.strip():
-        return  # user cancelled
+    if proc.returncode == 130:
+        return  # user pressed Esc / Ctrl-C
+    if proc.returncode != 0:
+        print(f"fzf exited with status {proc.returncode}", file=sys.stderr)
+        sys.exit(proc.returncode)
+    if not proc.stdout.strip():
+        return
 
     sid = proc.stdout.split("\t", 1)[0]
     chosen = next((s for s in items if s["session_id"] == sid), None)
