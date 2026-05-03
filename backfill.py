@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
 """Backfill claude-recent index from local Claude Code history.
 
-Sources, in order of preference:
+Sources, in order:
   1. ~/.claude/projects/*/sessions-index.json — has firstPrompt + summary
      (the "nice name" Claude generates per session) + canonical cwd
-  2. ~/.claude/sessions.db — for sessions whose JSONL is no longer local
+  2. ~/.claude/projects/*/*.jsonl — raw transcripts (most authoritative source
+     of cwd, first user prompt, and recency from file mtime)
+  3. ~/.claude/sessions.db — for sessions whose JSONL is no longer local
 
 Safe to re-run: skips session_ids already present in the index.
 Run once per WSL distro (each has its own ~/.claude/).
 """
 import json
 import os
+import re
 import sqlite3
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 HOME = Path(os.environ.get("HOME", "/root"))
 SESSIONS_DB = HOME / ".claude" / "sessions.db"
@@ -97,6 +102,11 @@ META_PROMPT_PREFIXES = (
     "Your task is to create a detailed summary",
     "<command-name>",
     "<system-reminder>",
+    "<local-command-caveat>",
+    "<bash-input>",
+    "<bash-stdout>",
+    "<bash-stderr>",
+    "Caveat: The messages below were generated",
 )
 
 
@@ -154,6 +164,91 @@ def from_sessions_index(out, seen):
     return added, skipped
 
 
+def first_user_prompt_streaming(path):
+    """Open a JSONL and pull cwd + first non-sidechain, non-meta user prompt.
+
+    Stops at the first match (typical files yield it within a dozen lines).
+    """
+    cwd = None
+    title = None
+    try:
+        with path.open() as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except Exception:
+                    continue
+                if cwd is None and r.get("cwd"):
+                    cwd = r["cwd"]
+                if title is not None:
+                    if cwd is not None:
+                        break
+                    continue
+                if r.get("isSidechain"):
+                    continue
+                if r.get("type") != "user":
+                    continue
+                msg = r.get("message") or {}
+                content = msg.get("content")
+                text = None
+                if isinstance(content, str):
+                    text = content
+                elif isinstance(content, list):
+                    for c in content:
+                        if isinstance(c, dict) and c.get("type") == "text":
+                            text = c.get("text")
+                            break
+                if not text:
+                    continue
+                t = text.strip()
+                if t.startswith(META_PROMPT_PREFIXES):
+                    continue
+                if t.startswith("[Request interrupted"):
+                    continue
+                title = t[:200]
+                if cwd is not None:
+                    break
+    except Exception:
+        pass
+    return cwd, title
+
+
+def from_jsonl_files(out, seen):
+    added = 0
+    skipped = 0
+    if not PROJECTS.exists():
+        return added, skipped
+    for jsonl in PROJECTS.glob("*/*.jsonl"):
+        name = jsonl.stem
+        if not UUID_RE.match(name):
+            # Sub-agent transcript (agent-XXX.jsonl) or other helper file
+            skipped += 1
+            continue
+        sid = name
+        if sid in seen:
+            continue
+        cwd, title = first_user_prompt_streaming(jsonl)
+        if not cwd and not title:
+            skipped += 1
+            seen.add(sid)
+            continue
+        ts = datetime.fromtimestamp(jsonl.stat().st_mtime, tz=timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%S.%fZ"
+        )[:-4] + "Z"
+        write_record(
+            out,
+            sid=sid,
+            ts=ts,
+            cwd=normalize_cwd(cwd),
+            title=title,
+            transcript=str(jsonl),
+            source="backfill:jsonl",
+        )
+        seen.add(sid)
+        added += 1
+    return added, skipped
+
+
 def from_sessions_db(out, seen):
     added = 0
     if not SESSIONS_DB.exists():
@@ -197,11 +292,17 @@ def main():
     before = len(seen)
 
     with INDEX.open("a") as out:
-        from_idx, skipped_subagents = from_sessions_index(out, seen)
+        from_idx, skipped_idx = from_sessions_index(out, seen)
+        from_jsonl, skipped_jsonl = from_jsonl_files(out, seen)
         from_db = from_sessions_db(out, seen)
 
-    print(f"backfill: {from_idx} from sessions-index.json, {from_db} from sessions.db, "
-          f"{skipped_subagents} sub-agents/internal skipped, {before} already present")
+    print(
+        f"backfill: {from_idx} from sessions-index.json, "
+        f"{from_jsonl} from raw JSONL, "
+        f"{from_db} from sessions.db, "
+        f"{skipped_idx + skipped_jsonl} sub-agents/internal skipped, "
+        f"{before} already present"
+    )
 
 
 if __name__ == "__main__":

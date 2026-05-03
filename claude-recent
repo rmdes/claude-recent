@@ -4,17 +4,24 @@
 Usage:
   claude-recent              # last 20 sessions
   claude-recent 50           # last 50
+  claude-recent --pick       # interactive picker via fzf
   claude-recent --here       # only sessions whose cwd is under $PWD
   claude-recent --distro X   # filter by WSL distro
+  claude-recent --days N     # only sessions active in last N days
   claude-recent --raw        # JSON one-line per session
+
+To resume a session via the picker:
+  eval "$(claude-recent --pick)"
 
 Override the data directory with $CLAUDE_SESSIONS_DIR.
 """
 import json
 import os
+import shutil
+import subprocess
 import sys
 from collections import OrderedDict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 DATA_DIR = Path(os.environ.get("CLAUDE_SESSIONS_DIR", "/mnt/wsl/dev/.claude-sessions"))
@@ -29,15 +36,27 @@ C_MAGENTA = "\033[35m"
 
 
 def parse_args(argv):
-    args = {"limit": 20, "here": False, "distro": None, "raw": False}
+    args = {
+        "limit": 20,
+        "here": False,
+        "distro": None,
+        "raw": False,
+        "pick": False,
+        "days": None,
+    }
     it = iter(argv[1:])
     for a in it:
         if a == "--here":
             args["here"] = True
         elif a == "--raw":
             args["raw"] = True
+        elif a == "--pick":
+            args["pick"] = True
+            args["limit"] = 9999  # show everything in the picker
         elif a == "--distro":
             args["distro"] = next(it, None)
+        elif a == "--days":
+            args["days"] = int(next(it))
         elif a in ("-h", "--help"):
             print(__doc__)
             sys.exit(0)
@@ -136,9 +155,16 @@ def main():
         items = [s for s in items if s.get("cwd") and os.path.realpath(s["cwd"]).startswith(cwd)]
     if args["distro"]:
         items = [s for s in items if s.get("distro") == args["distro"]]
+    if args["days"] is not None:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=args["days"])).isoformat()
+        items = [s for s in items if s.get("last_seen") and s["last_seen"] >= cutoff]
 
     items.sort(key=lambda x: x["last_seen"] or "", reverse=True)
     items = items[: args["limit"]]
+
+    if args["pick"]:
+        pick(items)
+        return
 
     if args["raw"]:
         for s in items:
@@ -151,7 +177,6 @@ def main():
 
     for s in items:
         when = fmt_when(s["last_seen"])
-        # Prefer the auto-generated summary (Claude's "nice name") over the raw first prompt.
         title = (s.get("summary") or s.get("title") or "(no title)").replace("\n", " ").replace("\r", " ").strip()
         if len(title) > 70:
             title = title[:67] + "..."
@@ -159,19 +184,72 @@ def main():
         sid_short = sid[:8]
         cwd = s["cwd"] or "?"
         distro = s["distro"] or "?"
-        status = ""
-        if s.get("stopped"):
-            status = f" {C_DIM}(stopped){C_RESET}"
         events = s.get("events", 0)
         print(
             f"{C_BOLD}{when}{C_RESET}  "
             f"{C_MAGENTA}[{distro:<8}]{C_RESET}  "
             f"{C_CYAN}{sid_short}{C_RESET}  "
             f"{C_DIM}({events:>3} ev){C_RESET}  "
-            f"{title}{status}"
+            f"{title}"
         )
         print(f"  {C_GREEN}cd {cwd} && claude --resume {sid}{C_RESET}")
         print()
+
+
+def pick(items):
+    """Interactive fzf picker. Prints the resume command on stdout."""
+    if not items:
+        print("(no sessions)", file=sys.stderr)
+        return
+    if not shutil.which("fzf"):
+        print("fzf not found — install with `apt install fzf` or use plain `claude-recent`.",
+              file=sys.stderr)
+        sys.exit(2)
+
+    repo_dir = Path(__file__).resolve().parent
+    preview_script = repo_dir / "preview-session.sh"
+
+    rows = []
+    for s in items:
+        sid = s["session_id"] or ""
+        when = fmt_when(s["last_seen"]).strip()
+        title = (s.get("summary") or s.get("title") or "(no title)")
+        title = title.replace("\n", " ").replace("\r", " ").strip()
+        if len(title) > 80:
+            title = title[:77] + "..."
+        cwd = s.get("cwd") or "?"
+        distro = (s.get("distro") or "?")[:10]
+        # Column 1 (sid) is hidden via --with-nth; column 2+ is what users see and search
+        rows.append(f"{sid}\t{when:>10}  [{distro:<10}]  {title}\t{cwd}")
+
+    fzf_input = "\n".join(rows)
+    fzf_args = [
+        "fzf",
+        "--ansi",
+        "--no-sort",
+        "--delimiter=\t",
+        "--with-nth=2..",
+        "--header=Pick a session  •  Enter prints resume cmd  •  use it with: eval \"$(claude-recent --pick)\"",
+        f"--preview={preview_script} {{1}}",
+        "--preview-window=right:55%:wrap",
+        "--height=80%",
+        "--reverse",
+    ]
+    try:
+        proc = subprocess.run(fzf_args, input=fzf_input, text=True, capture_output=True)
+    except Exception as e:
+        print(f"fzf failed: {e}", file=sys.stderr)
+        sys.exit(2)
+
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return  # user cancelled
+
+    sid = proc.stdout.split("\t", 1)[0]
+    chosen = next((s for s in items if s["session_id"] == sid), None)
+    if not chosen:
+        return
+    cwd = chosen.get("cwd") or "."
+    print(f"cd {cwd} && claude --resume {sid}")
 
 
 if __name__ == "__main__":

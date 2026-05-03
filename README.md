@@ -70,14 +70,16 @@ Both scripts are idempotent — re-run either any time.
 ## Usage
 
 ```bash
-claude-recent              # last 20 sessions
+claude-recent              # last 20 sessions, sorted by recency
 claude-recent 50           # last 50
+claude-recent --pick       # interactive picker (fzf)
 claude-recent --here       # only sessions whose cwd is under $PWD
 claude-recent --distro Ubuntu
-claude-recent --raw        # JSON, one session per line
+claude-recent --days 7     # only sessions active in the last 7 days
+claude-recent --raw        # JSON, one session per line (for scripting)
 ```
 
-Output:
+### Plain list
 
 ```
    3m ago  [Ubuntu  ]  3f5b37e7  ( 12 ev)  fix the helm chart for tyk-cleanup prd
@@ -85,6 +87,22 @@ Output:
 ```
 
 The second line is copy-pasteable.
+
+### Interactive picker
+
+```bash
+eval "$(claude-recent --pick)"
+```
+
+Opens an `fzf` picker. Type to filter (matches title or cwd), arrow keys to
+navigate, **Enter** to print the resume command, **Esc** to cancel. The right
+pane previews session details (summary, first prompt, model, event timeline,
+resume command).
+
+If you don't want to `eval`, just run `claude-recent --pick` and copy the
+printed command yourself.
+
+Requires `fzf` (`apt install fzf`).
 
 ## What gets logged
 
