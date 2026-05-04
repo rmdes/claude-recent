@@ -1,12 +1,22 @@
 # claude-recent
 
-Cross-WSL session tracker for Claude Code. Survives WSL crashes so you can find
-where you were working and resume long-running sessions.
+Cross-machine session tracker for [Claude Code](https://claude.com/claude-code).
+Index your sessions to a shared folder, browse them with an `fzf` TUI, and
+resume any of them from anywhere.
 
-## The problem
+## When this is useful
 
-You run Claude Code in two WSL distros that share `/mnt/wsl/dev/`. WSL crashes
-(or you close the wrong terminal), and you lose track of:
+Anywhere you run Claude Code on more than one machine (or distro, or
+container) that all share a writable directory:
+
+- **Two WSL distros sharing `/mnt/wsl/dev/`** — the original use case. WSL
+  crashes are common and tab loss costs context.
+- **Local laptop + a remote dev box on a sshfs/NFS mount.**
+- **Multiple containers writing to a shared volume.**
+- **A single machine** where you just want a unified, persistent log of every
+  Claude session — even one host benefits from the searchable history.
+
+What you stop losing:
 
 - which directory each session was running from
 - the session ID needed for `claude --resume`
@@ -15,36 +25,43 @@ You run Claude Code in two WSL distros that share `/mnt/wsl/dev/`. WSL crashes
 ## How it works
 
 A tiny hook fires on `SessionStart`, `UserPromptSubmit`, and `Stop`, appending
-one JSON line per event to a shared index on `/mnt/wsl/dev/`. Both WSLs write
-to the same file (with `flock` for safety). A query CLI aggregates the events
-and prints recent sessions with a copy-pasteable resume command.
+one JSON line per event to a shared index file. All participating Claude
+installs append to the same index (with `flock` for safety). A query CLI
+aggregates the events per session and prints recent sessions with a
+copy-pasteable resume command, or opens an interactive picker.
+
+The default shared path is `/mnt/wsl/dev/.claude-sessions/` (the WSL case).
+Override with `$CLAUDE_SESSIONS_DIR` for any other shared directory.
 
 ## Layout
 
 ```
-/mnt/wsl/dev/mycode/claude-recent/    # this repo (code)
-├── log-event.sh                       # hook handler (writes to index)
-├── claude-recent                      # query CLI / fzf picker
-├── preview-session.sh                 # fzf preview pane (used by --pick)
-├── backfill.py                        # one-shot historical seeder
-├── install.sh                         # idempotent installer
+<repo>/                          # the code, somewhere both machines can read
+├── log-event.sh                  # hook handler (writes to the index)
+├── claude-recent                 # query CLI / fzf picker
+├── preview-session.sh            # fzf preview pane (used by --pick)
+├── backfill.py                   # one-shot historical seeder
+├── install.sh                    # idempotent installer
 ├── README.md
-└── CLAUDE.md                          # install instructions for an AI agent
+└── CLAUDE.md                     # install instructions for an AI agent
 
-/mnt/wsl/dev/.claude-sessions/         # runtime data (separate, gitignored)
-├── index.jsonl
+$CLAUDE_SESSIONS_DIR/             # runtime data — must be writable from
+├── index.jsonl                   # every host you want to track
 └── .lock
 ```
 
-The data dir is overridable with `$CLAUDE_SESSIONS_DIR`.
+Default `$CLAUDE_SESSIONS_DIR` is `/mnt/wsl/dev/.claude-sessions/`. Set it to
+any other shared path (NFS mount, sshfs, container volume, etc.) and the
+installer + tools will use it.
 
 ## Install
 
-In each WSL distro you want to track:
+On each machine / distro / container you want to track, clone or otherwise
+make this repo readable, then:
 
 ```bash
-bash /mnt/wsl/dev/mycode/claude-recent/install.sh
-python3 /mnt/wsl/dev/mycode/claude-recent/backfill.py    # optional but recommended
+bash <repo>/install.sh
+python3 <repo>/backfill.py    # optional but recommended
 ```
 
 The installer:
@@ -135,9 +152,9 @@ writes a summary and you re-run `backfill.py`.
   sessions logged via the hook only show the first user prompt — the summary
   is added by Claude after-the-fact. Re-running `backfill.py` later picks up
   summaries for past sessions.
-- **Per-WSL hooks and history.** You must run `install.sh` AND `backfill.py`
-  in each distro. The shared index is unified, but each WSL's `~/.claude/` is
-  separate.
+- **Per-host hooks and history.** You must run `install.sh` AND `backfill.py`
+  on every host that should contribute to the index. The shared index file
+  unifies them, but each host's `~/.claude/` is separate.
 - **Append-only log.** No automatic rotation. The file is small (~200 bytes
   per event) but truncate it manually if it ever bothers you.
 - **DB sessions without local JSONL** (e.g. from a prior WSL install) get
@@ -159,5 +176,9 @@ rm -rf /mnt/wsl/dev/.claude-sessions
   only after its next `SessionStart`/prompt. Hooks don't fire retroactively.
 - **`No session index yet`**: hook hasn't fired. Run `install.sh` again and
   start a fresh `claude` session.
-- **Two WSLs writing simultaneously**: handled with `flock`. If you see
-  garbled lines, check `flock` is on `$PATH` (`util-linux`).
+- **Concurrent writers from multiple hosts**: handled with `flock`. If you see
+  garbled lines, check `flock` is on `$PATH` (`util-linux` package on Debian/
+  Ubuntu) and that the shared filesystem supports advisory locks.
+- **Picker shows nothing / exits silently**: `fzf` is missing
+  (`apt install fzf`) or your `fzf` is older than 0.36 (`--with-nth=2..`
+  syntax requires a recent build).

@@ -1,28 +1,39 @@
 # Instructions for the Claude agent running install
 
-You're being asked to install `claude-recent` in this WSL distro. Read this
-file end-to-end, then perform the steps. Do not improvise — the installer is
+You're being asked to install `claude-recent` on this host (typically a WSL
+distro, but it works for any host that shares a writable directory with the
+others — NFS mount, sshfs, container volume, etc.). Read this file
+end-to-end, then perform the steps. Do not improvise — the installer is
 idempotent and handles edge cases.
 
 ## What this is
 
 A logger that records every Claude Code session (start, each user prompt,
-stop) to a shared index file at `/mnt/wsl/dev/.claude-sessions/index.jsonl`.
-Two WSL distros share the same `/mnt/wsl/dev/` mount, so this gives the user a
-unified, crash-resistant list of recent sessions across both.
+stop) to a shared JSONL index. Multiple hosts can append to the same index
+with `flock`, giving the user a unified, crash-resistant list of recent
+sessions across machines.
 
-The repo lives at `/mnt/wsl/dev/mycode/claude-recent/` (already on the shared
-drive — no clone needed).
+The default shared path is `/mnt/wsl/dev/.claude-sessions/` (the WSL case).
+If the user is using a different shared dir, they will set
+`$CLAUDE_SESSIONS_DIR` before running the installer; otherwise the default
+applies.
+
+The repo is wherever the user told you it lives — typically already on the
+shared drive (no clone needed). Examples below assume
+`/mnt/wsl/dev/mycode/claude-recent/`; substitute the actual path the user
+gave you.
 
 ## Steps
 
 ### 1. Sanity-check the environment
 
 ```bash
-ls /mnt/wsl/dev/mycode/claude-recent/   # repo files present?
-echo "$WSL_DISTRO_NAME"                  # which distro you are
-which jq python3 flock                   # all three required
-which fzf                                # optional — needed for `--pick` TUI
+ls /mnt/wsl/dev/mycode/claude-recent/        # repo files present?
+echo "${WSL_DISTRO_NAME:-$(hostname)}"        # how you'll appear in the index
+which jq python3 flock                        # all three required
+which fzf                                     # optional — needed for `--pick`
+test -w "${CLAUDE_SESSIONS_DIR:-/mnt/wsl/dev/.claude-sessions}" \
+  || echo "Note: shared dir doesn't exist yet (installer will create it)"
 ```
 
 If any of the required tools are missing: `sudo apt install jq util-linux`
@@ -90,17 +101,18 @@ claude-recent --pick   # Esc to exit, no need to actually resume
 ### 4. Report back to the user
 
 Tell them:
-- Which WSL distro you installed in (use `$WSL_DISTRO_NAME`)
+- Which host you installed on (`$WSL_DISTRO_NAME` if set, otherwise
+  `$(hostname)`)
 - The backfill summary line (how many sessions were seeded from each source)
 - That hooks fire from the **next** `claude` session onward (not the current
   one — hooks don't apply retroactively)
-- That `claude-recent` will now show sessions from both WSLs once each has
-  been installed; the `--pick` TUI is the friendliest way to browse
+- That `claude-recent` will now show sessions from every host that has been
+  installed; the `--pick` TUI is the friendliest way to browse
 
 ## Don't do these things
 
-- Don't edit the scripts in `/mnt/wsl/dev/mycode/claude-recent/`. They are
-  shared with the other WSL — changes affect both.
+- Don't edit the scripts in the repo. The repo is shared with other hosts —
+  changes affect everyone using it.
 - Don't commit anything. The user manages git on this repo.
 - Don't add yourself to the hook list a second time — `install.sh` is already
   idempotent, just re-run it.
