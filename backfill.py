@@ -19,6 +19,25 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+
+def _load_dotenv(path: Path):
+    """Populate os.environ from a .env file. Existing env vars win."""
+    if not path.exists():
+        return
+    for raw in path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        key = key.strip()
+        val = val.strip()
+        if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
+            val = val[1:-1]
+        os.environ.setdefault(key, val)
+
+
+_load_dotenv(Path(__file__).resolve().parent / ".env")
+
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 HOME = Path(os.environ.get("HOME", "/root"))

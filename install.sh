@@ -8,6 +8,13 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Seed .env from .env.example if missing, then load it (env vars win).
+if [ ! -f "$REPO_DIR/.env" ] && [ -f "$REPO_DIR/.env.example" ]; then
+    cp "$REPO_DIR/.env.example" "$REPO_DIR/.env"
+fi
+source "$REPO_DIR/_loadenv.sh" 2>/dev/null
+
 HOOK_CMD="$REPO_DIR/log-event.sh"
 QUERY_CMD="$REPO_DIR/claude-recent"
 DATA_DIR="${CLAUDE_SESSIONS_DIR:-/mnt/wsl/dev/.claude-sessions}"

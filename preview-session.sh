@@ -2,6 +2,8 @@
 # Print details for a session, given its session_id. Used by `claude-recent --pick`
 # as the fzf preview command. Reads from the shared index.
 
+source "$(dirname "${BASH_SOURCE[0]}")/_loadenv.sh" 2>/dev/null
+
 SID="$1"
 INDEX_DIR="${CLAUDE_SESSIONS_DIR:-/mnt/wsl/dev/.claude-sessions}"
 INDEX="$INDEX_DIR/index.jsonl"

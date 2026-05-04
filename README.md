@@ -42,6 +42,8 @@ Override with `$CLAUDE_SESSIONS_DIR` for any other shared directory.
 ├── preview-session.sh            # fzf preview pane (used by --pick)
 ├── backfill.py                   # one-shot historical seeder
 ├── install.sh                    # idempotent installer
+├── _loadenv.sh                   # .env loader (sourced by bash scripts)
+├── .env.example                  # config template — copy to .env to edit
 ├── README.md
 └── CLAUDE.md                     # install instructions for an AI agent
 
@@ -50,9 +52,22 @@ $CLAUDE_SESSIONS_DIR/             # runtime data — must be writable from
 └── .lock
 ```
 
-Default `$CLAUDE_SESSIONS_DIR` is `/mnt/wsl/dev/.claude-sessions/`. Set it to
-any other shared path (NFS mount, sshfs, container volume, etc.) and the
-installer + tools will use it.
+## Configuration
+
+`install.sh` creates a local `.env` from `.env.example` if missing. Edit
+`.env` to change defaults — point the data dir at an NFS mount, an sshfs
+path, a container volume, or wherever your hosts have shared write access:
+
+```sh
+# .env
+CLAUDE_SESSIONS_DIR=/mnt/share/claude-sessions
+```
+
+Precedence (highest first): real environment variables → `.env` file →
+hardcoded fallback (`/mnt/wsl/dev/.claude-sessions/`). So you can override
+per-shell with `export CLAUDE_SESSIONS_DIR=...` without touching the file.
+
+`.env` is gitignored — it's per-host config, not source.
 
 ## Install
 
@@ -66,12 +81,13 @@ python3 <repo>/backfill.py    # optional but recommended
 
 The installer:
 
-1. Creates the data dir
-2. Marks the scripts executable
-3. Backs up `~/.claude/settings.json` and merges the three hooks (de-duping any
+1. Creates `.env` from `.env.example` if missing
+2. Creates the data dir (per `$CLAUDE_SESSIONS_DIR`, env wins over `.env`)
+3. Marks the scripts executable
+4. Backs up `~/.claude/settings.json` and merges the three hooks (de-duping any
    prior `log-event.sh` entries)
-4. Symlinks `claude-recent` into `~/.local/bin/`
-5. Smoke-tests the hook end-to-end and removes the test record
+5. Symlinks `claude-recent` into `~/.local/bin/`
+6. Smoke-tests the hook end-to-end and removes the test record
 
 `backfill.py` seeds the index with **sessions that pre-date the hook**,
 reading three sources in order:

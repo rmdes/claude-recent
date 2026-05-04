@@ -2,7 +2,10 @@
 # Claude Code session logger — best-effort, never blocks the parent.
 # Reads hook JSON on stdin, appends a record to the shared index.
 #
-# Override the data directory with $CLAUDE_SESSIONS_DIR.
+# Configuration: edit `.env` next to this script (or export
+# $CLAUDE_SESSIONS_DIR before invocation).
+
+source "$(dirname "${BASH_SOURCE[0]}")/_loadenv.sh" 2>/dev/null
 
 INDEX_DIR="${CLAUDE_SESSIONS_DIR:-/mnt/wsl/dev/.claude-sessions}"
 INDEX_FILE="$INDEX_DIR/index.jsonl"

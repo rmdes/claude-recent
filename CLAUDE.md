@@ -47,7 +47,9 @@ bash /mnt/wsl/dev/mycode/claude-recent/install.sh
 ```
 
 The installer:
-- creates `/mnt/wsl/dev/.claude-sessions/` (data dir)
+- creates `.env` from `.env.example` if missing (the user can edit it later
+  to change `CLAUDE_SESSIONS_DIR`; env vars still win over `.env`)
+- creates the data dir
 - backs up `~/.claude/settings.json` to `~/.claude/settings.json.bak.<ts>`
 - merges three hooks (`SessionStart`, `UserPromptSubmit`, `Stop`) — removing
   any stale `log-event.sh` entries first, so re-running is safe
@@ -56,6 +58,9 @@ The installer:
 
 Expect output ending with `Installed. Your next Claude Code session will be
 logged.` and `✓ hook smoke test passed`.
+
+If the user wants the data dir somewhere other than the default, they should
+edit `.env` (or set `CLAUDE_SESSIONS_DIR`) before re-running the installer.
 
 ### 2b. Backfill historical sessions
 

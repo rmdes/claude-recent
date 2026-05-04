@@ -1,3 +1,6 @@
+# Local config — created by install.sh from .env.example
+.env
+
 # settings backups created during install (in user's home, not here, but just in case)
 *.bak.*
 
