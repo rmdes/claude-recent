@@ -17,7 +17,7 @@ INPUT=$(cat)
 [ -z "$INPUT" ] && exit 0
 
 LINE=$(printf '%s' "$INPUT" | jq -c \
-  --arg distro "${WSL_DISTRO_NAME:-unknown}" \
+  --arg distro "${WSL_DISTRO_NAME:-$(hostname 2>/dev/null)}" \
   --arg host "$(hostname 2>/dev/null)" \
   --arg user "${USER:-unknown}" \
   --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" \
