@@ -69,6 +69,23 @@ per-shell with `export CLAUDE_SESSIONS_DIR=...` without touching the file.
 
 `.env` is gitignored — it's per-host config, not source.
 
+### Single machine (just one Claude install)
+
+You don't need a shared drive or a second host — `claude-recent` works just as
+well as a plain, persistent session log on one machine. Point the data dir at
+any local path:
+
+```sh
+# .env
+CLAUDE_SESSIONS_DIR=/home/you/.claude-recent
+```
+
+Then run `install.sh` + `backfill.py` once, and `claude-recent` gives you a
+searchable history of every session on this host. Nothing else changes — the
+multi-host machinery (`flock`, the shared index) is simply a no-op when there's
+only one writer. The bracketed origin column (see [What gets logged](#what-gets-logged))
+just shows your **hostname** instead of a WSL distro name.
+
 ## Install
 
 On each machine / distro / container you want to track, clone or otherwise
@@ -133,6 +150,14 @@ claude-recent --raw        # JSON, one session per line (for scripting)
 
 The second line is copy-pasteable.
 
+The bracketed column (`[Ubuntu  ]`) is the session's **origin host**: the WSL
+distro name (`$WSL_DISTRO_NAME`) when set, otherwise the machine's hostname. It
+exists to tell apart multiple WSL distros that share a single hostname — when
+you spot the session you want, it tells you which distro to run the resume
+command in (transcripts live in each host's own `~/.claude/`, so `--resume`
+only works on the host that created the session). On a single non-WSL machine
+it's simply your hostname.
+
 ### Interactive picker
 
 ```bash
@@ -192,9 +217,14 @@ rm -rf /mnt/wsl/dev/.claude-sessions
   only after its next `SessionStart`/prompt. Hooks don't fire retroactively.
 - **`No session index yet`**: hook hasn't fired. Run `install.sh` again and
   start a fresh `claude` session.
-- **Concurrent writers from multiple hosts**: handled with `flock`. If you see
-  garbled lines, check `flock` is on `$PATH` (`util-linux` package on Debian/
-  Ubuntu) and that the shared filesystem supports advisory locks.
+- **Concurrent writers from multiple hosts**: handled with `flock`. This is
+  fully reliable on a **real local filesystem** — including an ext4 disk
+  mounted into several WSL2 distros, because WSL2 runs all distros under one
+  shared kernel that arbitrates the locks. Advisory locks are historically
+  unreliable over **network filesystems** (NFS, sshfs) and the Windows-mediated
+  `\\wsl$` / 9p mounts, so prefer a genuine block device for the shared dir. If
+  you see garbled lines, check `flock` is on `$PATH` (`util-linux` package on
+  Debian/Ubuntu) and that the shared filesystem honors advisory locks.
 - **Picker shows nothing / exits silently**: `fzf` is missing
   (`apt install fzf`) or your `fzf` is older than 0.36 (`--with-nth=2..`
   syntax requires a recent build).

@@ -18,6 +18,21 @@ If the user is using a different shared dir, they will set
 `$CLAUDE_SESSIONS_DIR` before running the installer; otherwise the default
 applies.
 
+**Single-host setups are fully supported.** "Shared" is the original WSL use
+case, not a requirement — a user on one ordinary machine (no WSL, no second
+host) just points `$CLAUDE_SESSIONS_DIR` at a local directory like
+`/home/<user>/.claude-recent` and gets a persistent, searchable log of their
+own sessions. The `flock`-based locking is simply a harmless no-op with a
+single writer. In the index, the origin column comes from `$WSL_DISTRO_NAME`,
+falling back to the machine's hostname — so non-WSL hosts show their hostname
+(e.g. `fedora`), not a blank or `unknown`.
+
+Note on the shared filesystem when multiple hosts *are* involved: a real local
+block device (e.g. an ext4 disk mounted into several WSL2 distros, which share
+one kernel) gives reliable `flock`. Network filesystems (NFS, sshfs) and the
+`\\wsl$` / 9p mounts can have unreliable advisory locks — prefer a genuine
+shared block device.
+
 The repo is wherever the user told you it lives — typically already on the
 shared drive (no clone needed). Examples below assume
 `/mnt/wsl/dev/mycode/claude-recent/`; substitute the actual path the user
